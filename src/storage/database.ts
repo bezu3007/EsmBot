@@ -31,6 +31,17 @@ export function initDatabase(customPath?: string): Database.Database {
       startedAt TEXT NOT NULL,
       lastSeenAt TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS discussions (
+      caseId TEXT PRIMARY KEY,
+      caseNumber TEXT NOT NULL,
+      developerId TEXT NOT NULL,
+      groupId TEXT NOT NULL,
+      messageThreadId INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'OPEN',
+      createdAt TEXT NOT NULL,
+      closedAt TEXT
+    );
   `);
 
   dbInstance = db;

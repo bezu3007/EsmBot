@@ -46,3 +46,19 @@ Independent Node.js + TypeScript service integrating Telegram Forum Topics into 
    npm run test:topic
    ```
 
+## Phase 3: Open Discussion HTTP API
+
+1. Set `API_KEY` in `esm-telegram-bot/.env` (any strong random secret string).
+2. Start the bot + HTTP API service:
+
+   ```bash
+   npm run dev
+   ```
+
+3. In a second terminal inside `esm-telegram-bot`, run the Phase 3 mock case test (verifies `GET /api/health`, `POST /api/discussions/open`, topic creation, HTML case message posting, and duplicate prevention):
+
+   ```bash
+   npm run test:open-discussion
+   ```
+
+

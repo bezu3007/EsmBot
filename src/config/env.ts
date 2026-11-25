@@ -24,6 +24,7 @@ const envSchema = z.object({
   DEVELOPER_GROUP_ID: optionalTrimmedString,
   ADMIN_TELEGRAM_ID: optionalTrimmedString,
   DATABASE_PATH: optionalTrimmedString,
+  CORS_ORIGIN: optionalTrimmedString,
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;

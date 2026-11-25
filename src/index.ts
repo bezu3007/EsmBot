@@ -1,13 +1,23 @@
+import type { Server } from "node:http";
+import { createHttpServer } from "./api/server.js";
 import { createTelegramBot } from "./bot/bot.js";
 import { loadEnv } from "./config/env.js";
 import { verifyConfiguredDeveloperGroups } from "./services/telegram.service.js";
 import { closeDatabase, initDatabase } from "./storage/database.js";
+import { reconcilePendingRecoveries } from "./storage/discussion.store.js";
 import { logger } from "./utils/logger.js";
 
 async function main(): Promise<void> {
   const env = loadEnv();
 
   initDatabase(env.DATABASE_PATH);
+  reconcilePendingRecoveries();
+
+  if (!env.API_KEY) {
+    logger.warn(
+      "API_KEY is not set in .env; /api/discussions/* endpoints will reject requests until API_KEY is configured."
+    );
+  }
 
   const bot = createTelegramBot(env.BOT_TOKEN);
 
@@ -26,6 +36,21 @@ async function main(): Promise<void> {
     { command: "help", description: "Learn how ESM Telegram discussions work" },
   ]);
 
+  const app = createHttpServer({
+    bot,
+    botUsername: me.username,
+  });
+
+  const httpServer: Server = await new Promise((resolve, reject) => {
+    const server = app.listen(env.PORT, () => {
+      logger.info("ESM Telegram bot HTTP API listening", {
+        port: env.PORT,
+      });
+      resolve(server);
+    });
+    server.on("error", reject);
+  });
+
   const shutdown = async (signal: string) => {
     logger.info("Shutting down ESM Telegram bot", { signal });
     try {
@@ -33,6 +58,9 @@ async function main(): Promise<void> {
     } catch (error) {
       logger.warn("Error stopping Telegram bot polling", { error });
     }
+    await new Promise<void>((resolve) => {
+      httpServer.close(() => resolve());
+    });
     closeDatabase();
     process.exit(0);
   };

@@ -10,7 +10,8 @@
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
     "verify:group": "tsx src/scripts/verify-group.ts",
-    "test:topic": "tsx src/scripts/verify-group.ts --create-test-topic"
+    "test:topic": "tsx src/scripts/verify-group.ts --create-test-topic",
+    "test:open-discussion": "tsx src/scripts/test-open-discussion.ts"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
