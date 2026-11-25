@@ -1,5 +1,6 @@
 import { createTelegramBot } from "./bot/bot.js";
 import { loadEnv } from "./config/env.js";
+import { verifyConfiguredDeveloperGroups } from "./services/telegram.service.js";
 import { closeDatabase, initDatabase } from "./storage/database.js";
 import { logger } from "./utils/logger.js";
 
@@ -16,6 +17,8 @@ async function main(): Promise<void> {
     username: me.username,
     firstName: me.first_name,
   });
+
+  await verifyConfiguredDeveloperGroups(bot);
 
   await bot.api.setMyCommands([
     { command: "start", description: "Register your Telegram account for ESM discussions" },

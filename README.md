@@ -26,3 +26,23 @@ Independent Node.js + TypeScript service integrating Telegram Forum Topics into 
    - `/start` — registers your Telegram ID and checks employee mapping
    - `/me` — displays your Telegram ID, employee info, role, and registration status
    - `/help` — shows how ESM case discussions work
+
+## Phase 2: Telegram Group Integration
+
+1. Manually create the developer Telegram supergroup and enable **Topics** (Forum Topics) in Group Settings.
+2. Add the bot to the group and promote it to **Administrator** with at least:
+   - **Manage Topics**
+   - **Invite Users via Link**
+3. Set `DEVELOPER_GROUP_ID` in `esm-telegram-bot/.env` (supergroup IDs typically start with `-100`).
+4. Verify group configuration, forum mode, and bot admin permissions:
+
+   ```bash
+   npm run verify:group
+   ```
+
+5. Create a test Forum Topic and send a test message inside it:
+
+   ```bash
+   npm run test:topic
+   ```
+
