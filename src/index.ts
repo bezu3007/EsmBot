@@ -1,0 +1,53 @@
+import { createTelegramBot } from "./bot/bot.js";
+import { loadEnv } from "./config/env.js";
+import { closeDatabase, initDatabase } from "./storage/database.js";
+import { logger } from "./utils/logger.js";
+
+async function main(): Promise<void> {
+  const env = loadEnv();
+
+  initDatabase(env.DATABASE_PATH);
+
+  const bot = createTelegramBot(env.BOT_TOKEN);
+
+  const me = await bot.api.getMe();
+  logger.info("Connected to Telegram Bot API", {
+    botId: me.id,
+    username: me.username,
+    firstName: me.first_name,
+  });
+
+  await bot.api.setMyCommands([
+    { command: "start", description: "Register your Telegram account for ESM discussions" },
+    { command: "me", description: "View your Telegram ID and ESM employee mapping" },
+    { command: "help", description: "Learn how ESM Telegram discussions work" },
+  ]);
+
+  const shutdown = async (signal: string) => {
+    logger.info("Shutting down ESM Telegram bot", { signal });
+    try {
+      await bot.stop();
+    } catch (error) {
+      logger.warn("Error stopping Telegram bot polling", { error });
+    }
+    closeDatabase();
+    process.exit(0);
+  };
+
+  process.once("SIGINT", () => void shutdown("SIGINT"));
+  process.once("SIGTERM", () => void shutdown("SIGTERM"));
+
+  await bot.start({
+    onStart: (botInfo) => {
+      logger.info("ESM Telegram bot is polling for updates", {
+        username: botInfo.username,
+      });
+    },
+  });
+}
+
+main().catch((error) => {
+  logger.error("Fatal startup failure", { error });
+  closeDatabase();
+  process.exit(1);
+});
