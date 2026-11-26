@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "verify:group": "tsx src/scripts/verify-group.ts",
     "test:topic": "tsx src/scripts/verify-group.ts --create-test-topic",
-    "test:open-discussion": "tsx src/scripts/test-open-discussion.ts"
+    "test:open-discussion": "tsx src/scripts/test-open-discussion.ts",
+    "test:lifecycle": "tsx src/scripts/test-lifecycle.ts"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",

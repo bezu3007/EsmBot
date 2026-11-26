@@ -2,17 +2,33 @@ import type { Bot } from "grammy";
 import { getDeveloperGroupId } from "../config/developer-groups.js";
 import {
   getDiscussionByCaseId,
+  markDiscussionClosed,
+  markDiscussionReopened,
   saveDiscussionMapping,
 } from "../storage/discussion.store.js";
 import type {
+  CloseDiscussionRequest,
+  CloseDiscussionResponse,
   OpenDiscussionRequest,
   OpenDiscussionResponse,
+  UpdateDiscussionRequest,
+  UpdateDiscussionResponse,
 } from "../types/discussion.types.js";
 import { AppError } from "../utils/errors.js";
-import { formatCaseOpeningMessage } from "../utils/format-message.js";
+import {
+  formatCaseClosureMessage,
+  formatCaseOpeningMessage,
+  formatCaseReopenedMessage,
+  formatCaseUpdateMessage,
+} from "../utils/format-message.js";
 import { logger } from "../utils/logger.js";
 import { ensureDiscussionParticipants } from "./invitation.service.js";
-import { createForumTopic, sendTopicMessage } from "./telegram.service.js";
+import {
+  closeForumTopic,
+  createForumTopic,
+  reopenForumTopic,
+  sendTopicMessage,
+} from "./telegram.service.js";
 
 const inFlightOpenLocks = new Map<string, Promise<OpenDiscussionResponse>>();
 
@@ -23,16 +39,41 @@ async function executeOpenDiscussion(
 ): Promise<OpenDiscussionResponse> {
   const existing = getDiscussionByCaseId(payload.caseId);
   if (existing) {
-    logger.info("Reusing existing Telegram discussion topic for case", {
-      caseId: existing.caseId,
-      caseNumber: existing.caseNumber,
-      groupId: existing.groupId,
-      messageThreadId: existing.messageThreadId,
-      status: existing.status,
-    });
+    let currentRecord = existing;
+    let message = "Existing discussion topic reused.";
+
+    if (existing.status === "CLOSED") {
+      await reopenForumTopic(bot, existing.groupId, existing.messageThreadId);
+      currentRecord = markDiscussionReopened(existing.caseId) ?? {
+        ...existing,
+        status: "OPEN",
+        closedAt: null,
+      };
+      await sendTopicMessage(
+        bot,
+        currentRecord.groupId,
+        currentRecord.messageThreadId,
+        formatCaseReopenedMessage(currentRecord.caseNumber, payload.status)
+      );
+      message = "Closed discussion topic reopened.";
+      logger.info("Reopened existing closed Telegram discussion topic", {
+        caseId: currentRecord.caseId,
+        caseNumber: currentRecord.caseNumber,
+        groupId: currentRecord.groupId,
+        messageThreadId: currentRecord.messageThreadId,
+      });
+    } else {
+      logger.info("Reusing existing Telegram discussion topic for case", {
+        caseId: existing.caseId,
+        caseNumber: existing.caseNumber,
+        groupId: existing.groupId,
+        messageThreadId: existing.messageThreadId,
+        status: existing.status,
+      });
+    }
 
     const participants = await ensureDiscussionParticipants(bot, {
-      groupId: existing.groupId,
+      groupId: currentRecord.groupId,
       payload,
       botUsername,
     });
@@ -40,12 +81,12 @@ async function executeOpenDiscussion(
     return {
       success: true,
       existing: true,
-      caseId: existing.caseId,
-      caseNumber: existing.caseNumber,
-      groupId: existing.groupId,
-      messageThreadId: existing.messageThreadId,
-      status: existing.status,
-      message: "Existing discussion topic reused.",
+      caseId: currentRecord.caseId,
+      caseNumber: currentRecord.caseNumber,
+      groupId: currentRecord.groupId,
+      messageThreadId: currentRecord.messageThreadId,
+      status: currentRecord.status,
+      message,
       participants,
     };
   }
@@ -145,4 +186,144 @@ export async function openDiscussion(
 
   inFlightOpenLocks.set(lockKey, operation);
   return operation;
+}
+
+export async function updateDiscussion(
+  bot: Bot,
+  payload: UpdateDiscussionRequest
+): Promise<UpdateDiscussionResponse> {
+  const existing = getDiscussionByCaseId(payload.caseId);
+  if (!existing) {
+    logger.info("Skipping discussion update: no Telegram topic exists for case", {
+      caseId: payload.caseId,
+    });
+    return {
+      success: true,
+      found: false,
+      caseId: payload.caseId,
+      message: "No Telegram discussion exists for this case.",
+    };
+  }
+
+  let currentRecord = existing;
+  let reopened = false;
+
+  if (existing.status === "CLOSED") {
+    await reopenForumTopic(bot, existing.groupId, existing.messageThreadId);
+    currentRecord = markDiscussionReopened(existing.caseId) ?? {
+      ...existing,
+      status: "OPEN",
+      closedAt: null,
+    };
+    reopened = true;
+  }
+
+  const caseNumber = payload.caseNumber || currentRecord.caseNumber;
+  const updateHtml = formatCaseUpdateMessage(payload, caseNumber);
+
+  await sendTopicMessage(
+    bot,
+    currentRecord.groupId,
+    currentRecord.messageThreadId,
+    updateHtml
+  );
+
+  logger.info("Posted case update to Telegram discussion topic", {
+    caseId: currentRecord.caseId,
+    caseNumber,
+    groupId: currentRecord.groupId,
+    messageThreadId: currentRecord.messageThreadId,
+    previousStatus: payload.previousStatus ?? null,
+    currentStatus: payload.currentStatus ?? null,
+    reopened,
+  });
+
+  return {
+    success: true,
+    found: true,
+    reopened,
+    caseId: currentRecord.caseId,
+    caseNumber,
+    groupId: currentRecord.groupId,
+    messageThreadId: currentRecord.messageThreadId,
+    status: currentRecord.status,
+    message: reopened
+      ? "Discussion topic reopened and case update posted."
+      : "Case update posted to discussion topic.",
+  };
+}
+
+export async function closeDiscussion(
+  bot: Bot,
+  payload: CloseDiscussionRequest
+): Promise<CloseDiscussionResponse> {
+  const existing = getDiscussionByCaseId(payload.caseId);
+  if (!existing) {
+    logger.info("Skipping discussion closure: no Telegram topic exists for case", {
+      caseId: payload.caseId,
+    });
+    return {
+      success: true,
+      found: false,
+      caseId: payload.caseId,
+      message: "No Telegram discussion exists for this case.",
+    };
+  }
+
+  if (existing.status === "CLOSED") {
+    await closeForumTopic(bot, existing.groupId, existing.messageThreadId);
+    return {
+      success: true,
+      found: true,
+      alreadyClosed: true,
+      caseId: existing.caseId,
+      caseNumber: existing.caseNumber,
+      groupId: existing.groupId,
+      messageThreadId: existing.messageThreadId,
+      status: existing.status,
+      closedAt: existing.closedAt,
+      message: "Discussion topic is already closed.",
+    };
+  }
+
+  const caseNumber = payload.caseNumber || existing.caseNumber;
+  const closureHtml = formatCaseClosureMessage(payload, caseNumber);
+
+  await sendTopicMessage(
+    bot,
+    existing.groupId,
+    existing.messageThreadId,
+    closureHtml
+  );
+
+  await closeForumTopic(bot, existing.groupId, existing.messageThreadId);
+
+  const closedAt = new Date().toISOString();
+  const updated = markDiscussionClosed(existing.caseId, closedAt) ?? {
+    ...existing,
+    status: "CLOSED" as const,
+    closedAt,
+  };
+
+  logger.info("Closed Telegram discussion topic and preserved history", {
+    caseId: updated.caseId,
+    caseNumber: updated.caseNumber,
+    groupId: updated.groupId,
+    messageThreadId: updated.messageThreadId,
+    finalStatus: payload.finalStatus ?? null,
+    closedAt: updated.closedAt,
+  });
+
+  return {
+    success: true,
+    found: true,
+    alreadyClosed: false,
+    caseId: updated.caseId,
+    caseNumber: updated.caseNumber,
+    groupId: updated.groupId,
+    messageThreadId: updated.messageThreadId,
+    status: updated.status,
+    closedAt: updated.closedAt,
+    message: "Discussion closed successfully. Conversation history preserved.",
+  };
 }

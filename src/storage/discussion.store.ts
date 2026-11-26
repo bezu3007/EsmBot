@@ -151,3 +151,30 @@ export function saveDiscussionMapping(
     throw primaryError;
   }
 }
+
+export function markDiscussionClosed(
+  caseId: string,
+  closedAt = new Date().toISOString()
+): DiscussionRecord | undefined {
+  const db = getDatabase();
+  db.prepare(
+    `UPDATE discussions
+     SET status = 'CLOSED', closedAt = ?
+     WHERE caseId = ?`
+  ).run(closedAt, caseId.trim());
+
+  return findDiscussionInDb(caseId);
+}
+
+export function markDiscussionReopened(
+  caseId: string
+): DiscussionRecord | undefined {
+  const db = getDatabase();
+  db.prepare(
+    `UPDATE discussions
+     SET status = 'OPEN', closedAt = NULL
+     WHERE caseId = ?`
+  ).run(caseId.trim());
+
+  return findDiscussionInDb(caseId);
+}

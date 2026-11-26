@@ -72,3 +72,14 @@ Independent Node.js + TypeScript service integrating Telegram Forum Topics into 
    - FC (`39622`) is not a member, so the bot creates a join-request invite link (`creates_join_request: true`) and sends it to the FC via private DM.
 6. From the FC account, open the invitation link and tap **Request to Join**.
 7. The bot verifies the FC's Telegram ID against the employee mapping and active invitation, approves the join request automatically, notifies `ADMIN_TELEGRAM_ID` (if configured), and marks membership as `JOINED`.
+
+## Phase 6: Case Updates & Closure
+
+- `POST /api/discussions/update` — posts case status or deadline updates into the existing Telegram topic (and automatically reopens the topic if it was previously closed).
+- `POST /api/discussions/close` — posts a closure message, closes the Telegram Forum Topic without deleting it (preserving all message history), and marks the local mapping `CLOSED`.
+
+Test the full lifecycle (`open` -> `update` -> `close`) with:
+
+```bash
+npm run test:lifecycle
+```

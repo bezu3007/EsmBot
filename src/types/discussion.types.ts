@@ -129,3 +129,60 @@ export interface OpenDiscussionResponse {
   message: string;
   participants?: ParticipantSyncResult[];
 }
+
+export const updateDiscussionSchema = z.object({
+  caseId: z
+    .union([z.string(), z.number()])
+    .transform((val) => String(val).trim())
+    .refine((val) => val.length > 0, {
+      message: "caseId is required.",
+    }),
+  caseNumber: optionalTrimmedString,
+  previousStatus: optionalTrimmedString,
+  currentStatus: optionalTrimmedString,
+  updatedBy: optionalTrimmedString,
+  note: optionalTrimmedString,
+  deadLine: optionalTrimmedString,
+});
+
+export type UpdateDiscussionRequest = z.infer<typeof updateDiscussionSchema>;
+
+export interface UpdateDiscussionResponse {
+  success: boolean;
+  found: boolean;
+  reopened?: boolean;
+  caseId: string;
+  caseNumber?: string;
+  groupId?: string;
+  messageThreadId?: number;
+  status?: DiscussionStatus;
+  message: string;
+}
+
+export const closeDiscussionSchema = z.object({
+  caseId: z
+    .union([z.string(), z.number()])
+    .transform((val) => String(val).trim())
+    .refine((val) => val.length > 0, {
+      message: "caseId is required.",
+    }),
+  caseNumber: optionalTrimmedString,
+  finalStatus: optionalTrimmedString,
+  closedBy: optionalTrimmedString,
+  note: optionalTrimmedString,
+});
+
+export type CloseDiscussionRequest = z.infer<typeof closeDiscussionSchema>;
+
+export interface CloseDiscussionResponse {
+  success: boolean;
+  found: boolean;
+  alreadyClosed?: boolean;
+  caseId: string;
+  caseNumber?: string;
+  groupId?: string;
+  messageThreadId?: number;
+  status?: DiscussionStatus;
+  closedAt?: string | null;
+  message: string;
+}

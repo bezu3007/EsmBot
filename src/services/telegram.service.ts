@@ -295,3 +295,46 @@ export async function notifyAdministrator(
     });
   }
 }
+
+function isTopicNotModifiedError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message.toUpperCase() : "";
+  return message.includes("TOPIC_NOT_MODIFIED");
+}
+
+export async function closeForumTopic(
+  bot: Bot,
+  groupId: string,
+  messageThreadId: number
+): Promise<void> {
+  try {
+    await bot.api.closeForumTopic(groupId, messageThreadId);
+  } catch (error) {
+    if (isTopicNotModifiedError(error)) {
+      logger.info("Forum topic was already closed in Telegram", {
+        groupId,
+        messageThreadId,
+      });
+      return;
+    }
+    throw error;
+  }
+}
+
+export async function reopenForumTopic(
+  bot: Bot,
+  groupId: string,
+  messageThreadId: number
+): Promise<void> {
+  try {
+    await bot.api.reopenForumTopic(groupId, messageThreadId);
+  } catch (error) {
+    if (isTopicNotModifiedError(error)) {
+      logger.info("Forum topic was already open in Telegram", {
+        groupId,
+        messageThreadId,
+      });
+      return;
+    }
+    throw error;
+  }
+}
