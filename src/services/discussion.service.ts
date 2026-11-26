@@ -24,6 +24,8 @@ import {
 import { logger } from "../utils/logger.js";
 import { ensureDiscussionParticipants } from "./invitation.service.js";
 import {
+  buildTelegramBotUrl,
+  buildTelegramTopicUrl,
   closeForumTopic,
   createForumTopic,
   reopenForumTopic,
@@ -86,6 +88,11 @@ async function executeOpenDiscussion(
       groupId: currentRecord.groupId,
       messageThreadId: currentRecord.messageThreadId,
       status: currentRecord.status,
+      topicUrl: buildTelegramTopicUrl(
+        currentRecord.groupId,
+        currentRecord.messageThreadId
+      ),
+      botUrl: buildTelegramBotUrl(botUsername),
       message,
       participants,
     };
@@ -159,6 +166,8 @@ async function executeOpenDiscussion(
     groupId: saved.groupId,
     messageThreadId: saved.messageThreadId,
     status: saved.status,
+    topicUrl: buildTelegramTopicUrl(saved.groupId, saved.messageThreadId),
+    botUrl: buildTelegramBotUrl(botUsername),
     message: "Discussion created successfully.",
     participants,
   };
@@ -247,6 +256,10 @@ export async function updateDiscussion(
     groupId: currentRecord.groupId,
     messageThreadId: currentRecord.messageThreadId,
     status: currentRecord.status,
+    topicUrl: buildTelegramTopicUrl(
+      currentRecord.groupId,
+      currentRecord.messageThreadId
+    ),
     message: reopened
       ? "Discussion topic reopened and case update posted."
       : "Case update posted to discussion topic.",

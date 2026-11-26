@@ -126,6 +126,8 @@ export interface OpenDiscussionResponse {
   groupId: string;
   messageThreadId: number;
   status: DiscussionStatus;
+  topicUrl?: string;
+  botUrl?: string;
   message: string;
   participants?: ParticipantSyncResult[];
 }
@@ -156,6 +158,7 @@ export interface UpdateDiscussionResponse {
   groupId?: string;
   messageThreadId?: number;
   status?: DiscussionStatus;
+  topicUrl?: string;
   message: string;
 }
 

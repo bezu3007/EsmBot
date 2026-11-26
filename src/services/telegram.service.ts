@@ -338,3 +338,28 @@ export async function reopenForumTopic(
     throw error;
   }
 }
+
+export function buildTelegramTopicUrl(
+  groupId: string,
+  messageThreadId: number
+): string | undefined {
+  const normalizedGroupId = groupId.trim();
+  if (!Number.isInteger(messageThreadId) || messageThreadId <= 0) {
+    return undefined;
+  }
+
+  if (/^-100\d+$/.test(normalizedGroupId)) {
+    const internalChatId = normalizedGroupId.slice(4);
+    return `https://t.me/c/${internalChatId}/${messageThreadId}`;
+  }
+
+  return undefined;
+}
+
+export function buildTelegramBotUrl(botUsername?: string): string | undefined {
+  const clean = botUsername?.trim().replace(/^@+/, "");
+  if (!clean || !/^[A-Za-z0-9_]{3,64}$/.test(clean)) {
+    return undefined;
+  }
+  return `https://t.me/${clean}`;
+}
