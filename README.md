@@ -61,4 +61,14 @@ Independent Node.js + TypeScript service integrating Telegram Forum Topics into 
    npm run test:open-discussion
    ```
 
+## Phase 4: FC Invitation & Join Approval
 
+1. Ensure `FC_TELEGRAM_ID` (employee `39622`) and optionally `ADMIN_TELEGRAM_ID` are set in `esm-telegram-bot/.env`.
+2. Keep the FC Telegram account **outside** the `ESM – Developer A` group.
+3. Open your bot from the FC Telegram account and send `/start` (and optionally `/me` to verify `39622` / `FC` mapping).
+4. Start the bot service (`npm run dev`) and trigger `npm run test:open-discussion`.
+5. The bot checks membership:
+   - Developer (`47394`) is already a member (`ALREADY_MEMBER`).
+   - FC (`39622`) is not a member, so the bot creates a join-request invite link (`creates_join_request: true`) and sends it to the FC via private DM.
+6. From the FC account, open the invitation link and tap **Request to Join**.
+7. The bot verifies the FC's Telegram ID against the employee mapping and active invitation, approves the join request automatically, notifies `ADMIN_TELEGRAM_ID` (if configured), and marks membership as `JOINED`.

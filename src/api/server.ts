@@ -59,7 +59,10 @@ export function createHttpServer(options: HttpServerOptions): express.Express {
   });
 
   app.use("/api/health", createHealthRouter(options.botUsername));
-  app.use("/api/discussions", createDiscussionRouter(options.bot));
+  app.use(
+    "/api/discussions",
+    createDiscussionRouter(options.bot, options.botUsername)
+  );
 
   app.use((_req, _res, next) => {
     next(new AppError(404, "Endpoint not found.", "NOT_FOUND"));

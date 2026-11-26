@@ -11,13 +11,15 @@ import type {
 import { AppError } from "../utils/errors.js";
 import { formatCaseOpeningMessage } from "../utils/format-message.js";
 import { logger } from "../utils/logger.js";
+import { ensureDiscussionParticipants } from "./invitation.service.js";
 import { createForumTopic, sendTopicMessage } from "./telegram.service.js";
 
 const inFlightOpenLocks = new Map<string, Promise<OpenDiscussionResponse>>();
 
 async function executeOpenDiscussion(
   bot: Bot,
-  payload: OpenDiscussionRequest
+  payload: OpenDiscussionRequest,
+  botUsername?: string
 ): Promise<OpenDiscussionResponse> {
   const existing = getDiscussionByCaseId(payload.caseId);
   if (existing) {
@@ -29,6 +31,12 @@ async function executeOpenDiscussion(
       status: existing.status,
     });
 
+    const participants = await ensureDiscussionParticipants(bot, {
+      groupId: existing.groupId,
+      payload,
+      botUsername,
+    });
+
     return {
       success: true,
       existing: true,
@@ -38,6 +46,7 @@ async function executeOpenDiscussion(
       messageThreadId: existing.messageThreadId,
       status: existing.status,
       message: "Existing discussion topic reused.",
+      participants,
     };
   }
 
@@ -82,12 +91,23 @@ async function executeOpenDiscussion(
     );
   }
 
+  const participants = await ensureDiscussionParticipants(bot, {
+    groupId: saved.groupId,
+    payload,
+    botUsername,
+  });
+
   logger.info("Created Telegram discussion topic and posted case details", {
     caseId: saved.caseId,
     caseNumber: saved.caseNumber,
     developerId: saved.developerId,
     groupId: saved.groupId,
     messageThreadId: saved.messageThreadId,
+    participantActions: participants.map((p) => ({
+      employeeId: p.employeeId,
+      action: p.action,
+      membershipStatus: p.membershipStatus,
+    })),
   });
 
   return {
@@ -99,12 +119,14 @@ async function executeOpenDiscussion(
     messageThreadId: saved.messageThreadId,
     status: saved.status,
     message: "Discussion created successfully.",
+    participants,
   };
 }
 
 export async function openDiscussion(
   bot: Bot,
-  payload: OpenDiscussionRequest
+  payload: OpenDiscussionRequest,
+  botUsername?: string
 ): Promise<OpenDiscussionResponse> {
   const lockKey = payload.caseId.trim();
   const existingLock = inFlightOpenLocks.get(lockKey);
@@ -115,9 +137,11 @@ export async function openDiscussion(
     return existingLock;
   }
 
-  const operation = executeOpenDiscussion(bot, payload).finally(() => {
-    inFlightOpenLocks.delete(lockKey);
-  });
+  const operation = executeOpenDiscussion(bot, payload, botUsername).finally(
+    () => {
+      inFlightOpenLocks.delete(lockKey);
+    }
+  );
 
   inFlightOpenLocks.set(lockKey, operation);
   return operation;

@@ -69,6 +69,12 @@ async function main(): Promise<void> {
   process.once("SIGTERM", () => void shutdown("SIGTERM"));
 
   await bot.start({
+    allowed_updates: [
+      "message",
+      "callback_query",
+      "chat_join_request",
+      "chat_member",
+    ],
     onStart: (botInfo) => {
       logger.info("ESM Telegram bot is polling for updates", {
         username: botInfo.username,

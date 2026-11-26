@@ -1,11 +1,13 @@
-import type { CommandContext, Context } from "grammy";
+import type { Bot, CommandContext, Context } from "grammy";
 import { findEmployeeByTelegramId } from "../../config/employees.js";
+import { fulfillPendingInvitationsForEmployee } from "../../services/invitation.service.js";
 import { recordBotStart } from "../../storage/bot-user.store.js";
 import { escapeHtml } from "../../utils/format-message.js";
 import { logger } from "../../utils/logger.js";
 
 export async function handleStartCommand(
-  ctx: CommandContext<Context>
+  ctx: CommandContext<Context>,
+  bot?: Bot
 ): Promise<void> {
   if (!ctx.from) {
     return;
@@ -49,6 +51,10 @@ export async function handleStartCommand(
     ].join("\n");
 
     await ctx.reply(message, { parse_mode: "HTML" });
+
+    if (bot) {
+      await fulfillPendingInvitationsForEmployee(bot, matchedEmployee);
+    }
     return;
   }
 

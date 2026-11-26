@@ -42,6 +42,25 @@ export function initDatabase(customPath?: string): Database.Database {
       createdAt TEXT NOT NULL,
       closedAt TEXT
     );
+
+    CREATE TABLE IF NOT EXISTS memberships (
+      employeeId TEXT NOT NULL,
+      telegramId TEXT NOT NULL,
+      groupId TEXT NOT NULL,
+      status TEXT NOT NULL,
+      lastUpdatedAt TEXT NOT NULL,
+      PRIMARY KEY (employeeId, groupId)
+    );
+
+    CREATE TABLE IF NOT EXISTS invitations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      employeeId TEXT NOT NULL,
+      telegramId TEXT NOT NULL,
+      groupId TEXT NOT NULL,
+      inviteLink TEXT,
+      status TEXT NOT NULL,
+      createdAt TEXT NOT NULL
+    );
   `);
 
   dbInstance = db;

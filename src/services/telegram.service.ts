@@ -212,3 +212,86 @@ export async function sendTopicMessage(
     messageThreadId,
   };
 }
+
+export interface GroupMembershipCheck {
+  isMember: boolean;
+  telegramStatus: string;
+}
+
+export async function checkGroupMembership(
+  bot: Bot,
+  groupId: string,
+  telegramUserId: string | number
+): Promise<GroupMembershipCheck> {
+  const numericUserId = Number(telegramUserId);
+  if (!Number.isInteger(numericUserId) || numericUserId <= 0) {
+    throw new Error(`Invalid Telegram user ID: ${String(telegramUserId)}`);
+  }
+
+  try {
+    const member = await bot.api.getChatMember(groupId, numericUserId);
+    const isMember =
+      member.status === "creator" ||
+      member.status === "administrator" ||
+      member.status === "member" ||
+      (member.status === "restricted" && member.is_member === true);
+
+    return {
+      isMember,
+      telegramStatus: member.status,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message.toLowerCase() : "";
+    if (
+      message.includes("user not found") ||
+      message.includes("participant_id_invalid") ||
+      message.includes("member not found")
+    ) {
+      return {
+        isMember: false,
+        telegramStatus: "left",
+      };
+    }
+    throw error;
+  }
+}
+
+export async function createJoinRequestInviteLink(
+  bot: Bot,
+  groupId: string,
+  label: string
+): Promise<string> {
+  const normalizedLabel = label.trim().slice(0, 32) || "ESM Case Invite";
+  const result = await bot.api.createChatInviteLink(groupId, {
+    creates_join_request: true,
+    name: normalizedLabel,
+  });
+  return result.invite_link;
+}
+
+export async function notifyAdministrator(
+  bot: Bot,
+  htmlMessage: string
+): Promise<void> {
+  const adminTelegramId = process.env.ADMIN_TELEGRAM_ID?.trim();
+  if (!adminTelegramId) {
+    return;
+  }
+
+  const numericAdminId = Number(adminTelegramId);
+  if (!Number.isInteger(numericAdminId) || numericAdminId <= 0) {
+    logger.warn("ADMIN_TELEGRAM_ID is invalid; skipping admin notification");
+    return;
+  }
+
+  try {
+    await bot.api.sendMessage(numericAdminId, htmlMessage, {
+      parse_mode: "HTML",
+    });
+  } catch (error) {
+    logger.warn("Failed to notify administrator via Telegram DM", {
+      adminTelegramId,
+      error,
+    });
+  }
+}

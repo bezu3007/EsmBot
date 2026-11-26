@@ -87,6 +87,37 @@ export interface DiscussionRecord {
   closedAt: string | null;
 }
 
+export type MembershipStatus =
+  | "NOT_INVITED"
+  | "INVITED"
+  | "PENDING_APPROVAL"
+  | "JOINED"
+  | "LEFT"
+  | "REVOKED";
+
+export type InvitationStatus =
+  | "AWAITING_BOT_START"
+  | "INVITED"
+  | "APPROVED"
+  | "DECLINED"
+  | "REVOKED";
+
+export interface ParticipantSyncResult {
+  employeeId: string;
+  name: string;
+  role: "DEVELOPER" | "FC" | "REVIEWER";
+  telegramIdMapped: boolean;
+  membershipStatus: MembershipStatus;
+  action:
+    | "ALREADY_MEMBER"
+    | "INVITED"
+    | "INVITE_REUSED"
+    | "REQUIRES_BOT_START"
+    | "UNMAPPED_TELEGRAM_ID"
+    | "CHECK_FAILED";
+  instruction?: string;
+}
+
 export interface OpenDiscussionResponse {
   success: boolean;
   existing: boolean;
@@ -96,4 +127,5 @@ export interface OpenDiscussionResponse {
   messageThreadId: number;
   status: DiscussionStatus;
   message: string;
+  participants?: ParticipantSyncResult[];
 }
