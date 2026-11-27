@@ -21,8 +21,10 @@ const envSchema = z.object({
   API_KEY: optionalTrimmedString,
   DEVELOPER_TELEGRAM_ID: optionalTrimmedString,
   FC_TELEGRAM_ID: optionalTrimmedString,
+  DISCUSSION_GROUP_ID: optionalTrimmedString,
   DEVELOPER_GROUP_ID: optionalTrimmedString,
   ADMIN_TELEGRAM_ID: optionalTrimmedString,
+  TG_MAPPER_PATH: optionalTrimmedString,
   DATABASE_PATH: optionalTrimmedString,
   CORS_ORIGIN: optionalTrimmedString,
 });

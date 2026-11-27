@@ -1,13 +1,24 @@
+export function getUnifiedDiscussionGroupId(): string | undefined {
+  return (
+    process.env.DISCUSSION_GROUP_ID?.trim() ||
+    process.env.DEVELOPER_GROUP_ID?.trim() ||
+    undefined
+  );
+}
+
 export function getDeveloperGroups(): Record<string, string | undefined> {
   return {
-    "47394": process.env.DEVELOPER_GROUP_ID?.trim() || undefined,
+    UNIFIED_GROUP: getUnifiedDiscussionGroupId(),
   };
 }
 
 export function getDeveloperGroupId(
-  developerEmployeeId: string
+  _developerEmployeeId?: string
 ): string | undefined {
-  const groups = getDeveloperGroups();
-  const normalizedId = developerEmployeeId.trim().toUpperCase();
-  return groups[normalizedId];
+  return getUnifiedDiscussionGroupId();
+}
+
+export function isManagedDiscussionGroup(groupId: string): boolean {
+  const configuredGroupId = getUnifiedDiscussionGroupId();
+  return Boolean(configuredGroupId && groupId.trim() === configuredGroupId);
 }

@@ -19,10 +19,33 @@ const optionalIdString = z
     return trimmed.length > 0 ? trimmed : undefined;
   });
 
+const optionalTelegramIdString = z
+  .union([z.string(), z.number()])
+  .optional()
+  .transform((val) => {
+    if (val === undefined || val === null) {
+      return undefined;
+    }
+    const trimmed = String(val).trim();
+    return /^\d{4,20}$/.test(trimmed) ? trimmed : undefined;
+  });
+
 const participantOptionalSchema = z
   .object({
     employeeId: optionalIdString,
     name: optionalTrimmedString,
+    phoneNumber: optionalTrimmedString,
+    telegramId: optionalTelegramIdString,
+  })
+  .optional();
+
+const requesterOptionalSchema = z
+  .object({
+    employeeId: optionalIdString,
+    name: optionalTrimmedString,
+    role: optionalTrimmedString,
+    phoneNumber: optionalTrimmedString,
+    telegramId: optionalTelegramIdString,
   })
   .optional();
 
@@ -63,6 +86,8 @@ export const openDiscussionSchema = z.object({
           message: "Assigned developer employeeId is required.",
         }),
       name: optionalTrimmedString,
+      phoneNumber: optionalTrimmedString,
+      telegramId: optionalTelegramIdString,
     },
     {
       error: "Assigned developer is required to determine the destination group.",
@@ -70,6 +95,7 @@ export const openDiscussionSchema = z.object({
   ),
 
   reviewer: participantOptionalSchema,
+  requestedBy: requesterOptionalSchema,
 });
 
 export type OpenDiscussionRequest = z.infer<typeof openDiscussionSchema>;
@@ -105,7 +131,7 @@ export type InvitationStatus =
 export interface ParticipantSyncResult {
   employeeId: string;
   name: string;
-  role: "DEVELOPER" | "FC" | "REVIEWER";
+  role: "DEVELOPER" | "FC" | "REVIEWER" | "REQUESTER";
   telegramIdMapped: boolean;
   membershipStatus: MembershipStatus;
   action:

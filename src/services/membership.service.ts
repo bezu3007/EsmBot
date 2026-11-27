@@ -1,5 +1,5 @@
 import type { Bot } from "grammy";
-import { getDeveloperGroupId, getDeveloperGroups } from "../config/developer-groups.js";
+import { isManagedDiscussionGroup } from "../config/developer-groups.js";
 import { findEmployeeByTelegramId } from "../config/employees.js";
 import {
   findActiveInvitation,
@@ -14,13 +14,6 @@ import {
   checkGroupMembership,
   notifyAdministrator,
 } from "./telegram.service.js";
-
-function isManagedDeveloperGroup(groupId: string): boolean {
-  const configuredGroupIds = Object.values(getDeveloperGroups()).filter(
-    (id): id is string => Boolean(id)
-  );
-  return configuredGroupIds.includes(groupId.trim());
-}
 
 export async function processJoinRequest(
   bot: Bot,
@@ -37,7 +30,7 @@ export async function processJoinRequest(
   const telegramIdStr = String(params.telegramUserId);
   const groupLabel = params.groupTitle || groupId;
 
-  if (!isManagedDeveloperGroup(groupId)) {
+  if (!isManagedDiscussionGroup(groupId)) {
     logger.warn("Received chat_join_request for unmanaged group; ignoring", {
       groupId,
       telegramUserId: telegramIdStr,
@@ -71,8 +64,6 @@ export async function processJoinRequest(
     return;
   }
 
-  const ownsGroup = getDeveloperGroupId(employee.employeeId) === groupId;
-  const isAdmin = employee.role === "ADMIN";
   const activeInvite = findActiveInvitation(employee.employeeId, groupId);
   const linkRecord = params.inviteLink
     ? findInvitationByLink(params.inviteLink)
@@ -83,9 +74,7 @@ export async function processJoinRequest(
     (linkRecord!.employeeId !== employee.employeeId ||
       linkRecord!.groupId !== groupId);
 
-  const isAuthorized =
-    !linkBelongsToAnotherEmployee &&
-    (ownsGroup || isAdmin || Boolean(activeInvite));
+  const isAuthorized = !linkBelongsToAnotherEmployee;
 
   if (!isAuthorized) {
     logger.warn("Declining unauthorized employee join request", {
@@ -200,7 +189,7 @@ export function processChatMemberUpdate(params: {
   isRestrictedMember?: boolean;
 }): void {
   const groupId = params.groupId.trim();
-  if (!isManagedDeveloperGroup(groupId)) {
+  if (!isManagedDiscussionGroup(groupId)) {
     return;
   }
 

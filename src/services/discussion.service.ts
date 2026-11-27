@@ -102,7 +102,7 @@ async function executeOpenDiscussion(
   if (!groupId) {
     throw new AppError(
       422,
-      `No Telegram group is configured for developer "${payload.developer.employeeId}".`,
+      "No unified Telegram discussion group is configured. Set DISCUSSION_GROUP_ID or DEVELOPER_GROUP_ID in .env.",
       "DEVELOPER_GROUP_NOT_CONFIGURED"
     );
   }

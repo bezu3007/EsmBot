@@ -1,10 +1,170 @@
-export type EmployeeRole = "DEVELOPER" | "FC" | "REVIEWER" | "ADMIN";
+import fs from "node:fs";
+import path from "node:path";
+import { getDatabase } from "../storage/database.js";
+import { logger } from "../utils/logger.js";
+
+export type EmployeeRole =
+  | "DEVELOPER"
+  | "FC"
+  | "REVIEWER"
+  | "ADMIN"
+  | "PM"
+  | "REQUESTER"
+  | "EMPLOYEE";
 
 export interface EmployeeConfig {
   employeeId: string;
   name: string;
   role: EmployeeRole;
   telegramId: string | undefined;
+  phoneNumber?: string;
+  department?: string | null;
+  source?: "env" | "mapper" | "directory";
+}
+
+interface RawTgMapperEntry {
+  phoneNumber?: unknown;
+  name?: unknown;
+  telegramId?: unknown;
+  department?: unknown;
+}
+
+interface ParsedMapperEntry {
+  normalizedPhone: string;
+  rawPhone: string;
+  name: string;
+  telegramId: string;
+  department: string | null;
+}
+
+let cachedMapperFilePath: string | null = null;
+let cachedMapperMtimeMs = -1;
+let cachedMapperEntries: ParsedMapperEntry[] = [];
+
+export function normalizePhoneNumber(
+  rawPhone?: string | number | null
+): string | undefined {
+  if (rawPhone === null || rawPhone === undefined) {
+    return undefined;
+  }
+
+  let digits = String(rawPhone).replace(/\D/g, "");
+  if (!digits) {
+    return undefined;
+  }
+
+  if (digits.startsWith("00")) {
+    digits = digits.slice(2);
+  }
+
+  if (digits.startsWith("251") && digits.length >= 12) {
+    digits = digits.slice(3);
+  }
+
+  digits = digits.replace(/^0+/, "");
+  return digits.length >= 7 ? digits : undefined;
+}
+
+export function isValidPersonalTelegramId(raw?: unknown): string | undefined {
+  if (raw === null || raw === undefined) {
+    return undefined;
+  }
+  const value = String(raw).trim();
+  if (!/^\d{4,20}$/.test(value)) {
+    return undefined;
+  }
+  return value;
+}
+
+function resolveMapperFilePath(): string | null {
+  const candidates = [
+    process.env.TG_MAPPER_PATH?.trim(),
+    path.resolve(process.cwd(), "data", "esm_tg_mapper.json"),
+    path.resolve(process.cwd(), "esm_tg_mapper.json"),
+    path.resolve(
+      process.cwd(),
+      "..",
+      "esm-tracker",
+      "src",
+      "shared",
+      "esm_tg_mapper.json"
+    ),
+  ].filter((p): p is string => Boolean(p));
+
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // Ignore inaccessible candidates
+    }
+  }
+
+  return null;
+}
+
+export function loadTgMapperEntries(): ParsedMapperEntry[] {
+  const filePath = resolveMapperFilePath();
+  if (!filePath) {
+    cachedMapperFilePath = null;
+    cachedMapperMtimeMs = -1;
+    cachedMapperEntries = [];
+    return [];
+  }
+
+  try {
+    const stat = fs.statSync(filePath);
+    if (
+      cachedMapperFilePath === filePath &&
+      cachedMapperMtimeMs === stat.mtimeMs
+    ) {
+      return cachedMapperEntries;
+    }
+
+    const rawText = fs.readFileSync(filePath, "utf8");
+    const parsed = JSON.parse(rawText) as unknown;
+    if (!Array.isArray(parsed)) {
+      logger.warn("esm_tg_mapper.json must contain a JSON array", { filePath });
+      return [];
+    }
+
+    const entries: ParsedMapperEntry[] = [];
+    for (const item of parsed as RawTgMapperEntry[]) {
+      const normalizedPhone = normalizePhoneNumber(
+        item.phoneNumber as string | number | undefined
+      );
+      const telegramId = isValidPersonalTelegramId(item.telegramId);
+      if (!normalizedPhone || !telegramId) {
+        continue;
+      }
+
+      entries.push({
+        normalizedPhone,
+        rawPhone: String(item.phoneNumber).trim(),
+        name:
+          typeof item.name === "string" && item.name.trim()
+            ? item.name.trim()
+            : `Employee (${normalizedPhone})`,
+        telegramId,
+        department:
+          typeof item.department === "string" ? item.department.trim() : null,
+      });
+    }
+
+    cachedMapperFilePath = filePath;
+    cachedMapperMtimeMs = stat.mtimeMs;
+    cachedMapperEntries = entries;
+
+    logger.info("Loaded employee Telegram mapper JSON", {
+      filePath,
+      validEntries: entries.length,
+    });
+    return entries;
+  } catch (error) {
+    logger.warn("Failed loading esm_tg_mapper.json", { filePath, error });
+    return [];
+  }
 }
 
 export function getConfiguredEmployees(): EmployeeConfig[] {
@@ -13,27 +173,215 @@ export function getConfiguredEmployees(): EmployeeConfig[] {
       employeeId: "47394",
       name: "Test Developer",
       role: "DEVELOPER",
-      telegramId: process.env.DEVELOPER_TELEGRAM_ID?.trim() || undefined,
+      telegramId: isValidPersonalTelegramId(process.env.DEVELOPER_TELEGRAM_ID),
+      source: "env",
     },
     {
       employeeId: "39622",
       name: "Test Functional Consultant",
       role: "FC",
-      telegramId: process.env.FC_TELEGRAM_ID?.trim() || undefined,
+      telegramId: isValidPersonalTelegramId(process.env.FC_TELEGRAM_ID),
+      source: "env",
     },
   ];
 
-  const adminTelegramId = process.env.ADMIN_TELEGRAM_ID?.trim() || undefined;
+  const adminTelegramId = isValidPersonalTelegramId(
+    process.env.ADMIN_TELEGRAM_ID
+  );
   if (adminTelegramId) {
     configured.push({
       employeeId: "ADMIN001",
       name: "ESM Administrator",
       role: "ADMIN",
       telegramId: adminTelegramId,
+      source: "env",
     });
   }
 
   return configured;
+}
+
+export function upsertDiscoveredEmployee(params: {
+  employeeId: string;
+  name: string;
+  role: EmployeeRole;
+  phoneNumber?: string;
+  telegramId: string;
+}): void {
+  const validTgId = isValidPersonalTelegramId(params.telegramId);
+  const normalizedEmployeeId = params.employeeId.trim();
+  if (!validTgId || !normalizedEmployeeId) {
+    return;
+  }
+
+  try {
+    const db = getDatabase();
+    db.prepare(
+      `INSERT INTO employee_directory (
+        employeeId, name, role, phoneNumber, telegramId, updatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(employeeId) DO UPDATE SET
+        name = excluded.name,
+        role = excluded.role,
+        phoneNumber = COALESCE(excluded.phoneNumber, employee_directory.phoneNumber),
+        telegramId = excluded.telegramId,
+        updatedAt = excluded.updatedAt`
+    ).run(
+      normalizedEmployeeId,
+      params.name.trim() || normalizedEmployeeId,
+      params.role,
+      normalizePhoneNumber(params.phoneNumber) ?? null,
+      validTgId,
+      new Date().toISOString()
+    );
+  } catch {
+    // Database may not be initialized in isolated unit tests
+  }
+}
+
+function findDirectoryEmployeeByTelegramId(
+  telegramId: string
+): EmployeeConfig | undefined {
+  try {
+    const db = getDatabase();
+    const row = db
+      .prepare(
+        `SELECT employeeId, name, role, phoneNumber, telegramId
+         FROM employee_directory
+         WHERE telegramId = ?
+         ORDER BY updatedAt DESC
+         LIMIT 1`
+      )
+      .get(telegramId) as
+      | {
+          employeeId: string;
+          name: string;
+          role: EmployeeRole;
+          phoneNumber: string | null;
+          telegramId: string;
+        }
+      | undefined;
+
+    if (!row) {
+      return undefined;
+    }
+
+    return {
+      employeeId: row.employeeId,
+      name: row.name,
+      role: row.role,
+      phoneNumber: row.phoneNumber ?? undefined,
+      telegramId: row.telegramId,
+      source: "directory",
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function findDirectoryEmployeeById(
+  employeeId: string
+): EmployeeConfig | undefined {
+  try {
+    const db = getDatabase();
+    const row = db
+      .prepare(
+        `SELECT employeeId, name, role, phoneNumber, telegramId
+         FROM employee_directory
+         WHERE UPPER(employeeId) = UPPER(?)
+         LIMIT 1`
+      )
+      .get(employeeId.trim()) as
+      | {
+          employeeId: string;
+          name: string;
+          role: EmployeeRole;
+          phoneNumber: string | null;
+          telegramId: string;
+        }
+      | undefined;
+
+    if (!row) {
+      return undefined;
+    }
+
+    return {
+      employeeId: row.employeeId,
+      name: row.name,
+      role: row.role,
+      phoneNumber: row.phoneNumber ?? undefined,
+      telegramId: row.telegramId,
+      source: "directory",
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+function findDirectoryEmployeeByPhone(
+  normalizedPhone: string
+): EmployeeConfig | undefined {
+  try {
+    const db = getDatabase();
+    const row = db
+      .prepare(
+        `SELECT employeeId, name, role, phoneNumber, telegramId
+         FROM employee_directory
+         WHERE phoneNumber = ?
+         ORDER BY updatedAt DESC
+         LIMIT 1`
+      )
+      .get(normalizedPhone) as
+      | {
+          employeeId: string;
+          name: string;
+          role: EmployeeRole;
+          phoneNumber: string | null;
+          telegramId: string;
+        }
+      | undefined;
+
+    if (!row) {
+      return undefined;
+    }
+
+    return {
+      employeeId: row.employeeId,
+      name: row.name,
+      role: row.role,
+      phoneNumber: row.phoneNumber ?? undefined,
+      telegramId: row.telegramId,
+      source: "directory",
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+export function findEmployeeByPhone(
+  rawPhone?: string | number | null
+): EmployeeConfig | undefined {
+  const normalizedPhone = normalizePhoneNumber(rawPhone);
+  if (!normalizedPhone) {
+    return undefined;
+  }
+
+  const mapperMatch = loadTgMapperEntries().find(
+    (entry) => entry.normalizedPhone === normalizedPhone
+  );
+  if (mapperMatch) {
+    return {
+      employeeId: `PHONE:${mapperMatch.normalizedPhone}`,
+      name: mapperMatch.name,
+      role: "EMPLOYEE",
+      telegramId: mapperMatch.telegramId,
+      phoneNumber: mapperMatch.normalizedPhone,
+      department: mapperMatch.department,
+      source: "mapper",
+    };
+  }
+
+  return findDirectoryEmployeeByPhone(normalizedPhone);
 }
 
 export function findEmployeeByTelegramId(
@@ -43,9 +391,35 @@ export function findEmployeeByTelegramId(
   if (!normalizedId) {
     return undefined;
   }
-  return getConfiguredEmployees().find(
+
+  const envMatch = getConfiguredEmployees().find(
     (emp) => emp.telegramId === normalizedId
   );
+  if (envMatch) {
+    return envMatch;
+  }
+
+  const dirMatch = findDirectoryEmployeeByTelegramId(normalizedId);
+  if (dirMatch) {
+    return dirMatch;
+  }
+
+  const mapperMatch = loadTgMapperEntries().find(
+    (entry) => entry.telegramId === normalizedId
+  );
+  if (mapperMatch) {
+    return {
+      employeeId: `PHONE:${mapperMatch.normalizedPhone}`,
+      name: mapperMatch.name,
+      role: "EMPLOYEE",
+      telegramId: mapperMatch.telegramId,
+      phoneNumber: mapperMatch.normalizedPhone,
+      department: mapperMatch.department,
+      source: "mapper",
+    };
+  }
+
+  return undefined;
 }
 
 export function findEmployeeById(
@@ -55,7 +429,13 @@ export function findEmployeeById(
   if (!normalizedId) {
     return undefined;
   }
-  return getConfiguredEmployees().find(
+
+  const envMatch = getConfiguredEmployees().find(
     (emp) => emp.employeeId.toUpperCase() === normalizedId
   );
+  if (envMatch) {
+    return envMatch;
+  }
+
+  return findDirectoryEmployeeById(normalizedId);
 }

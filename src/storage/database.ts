@@ -61,6 +61,15 @@ export function initDatabase(customPath?: string): Database.Database {
       status TEXT NOT NULL,
       createdAt TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS employee_directory (
+      employeeId TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      role TEXT NOT NULL,
+      phoneNumber TEXT,
+      telegramId TEXT NOT NULL,
+      updatedAt TEXT NOT NULL
+    );
   `);
 
   dbInstance = db;

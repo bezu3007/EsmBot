@@ -1,5 +1,11 @@
 import type { Bot } from "grammy";
-import { findEmployeeById, type EmployeeConfig } from "../config/employees.js";
+import {
+  findEmployeeById,
+  findEmployeeByPhone,
+  isValidPersonalTelegramId,
+  upsertDiscoveredEmployee,
+  type EmployeeConfig,
+} from "../config/employees.js";
 import { getBotUser } from "../storage/bot-user.store.js";
 import {
   createInvitationRecord,
@@ -19,35 +25,51 @@ import {
   createJoinRequestInviteLink,
 } from "./telegram.service.js";
 
+type ParticipantRole = "DEVELOPER" | "FC" | "REVIEWER" | "REQUESTER";
+
 interface ParticipantInput {
   employeeId: string;
   name: string;
-  role: "DEVELOPER" | "FC" | "REVIEWER";
+  role: ParticipantRole;
+  phoneNumber?: string;
+  telegramId?: string;
 }
 
 function collectParticipants(payload: OpenDiscussionRequest): ParticipantInput[] {
   const list: ParticipantInput[] = [];
-  const seen = new Set<string>();
+  const seenEmployeeIds = new Set<string>();
+  const seenTelegramIds = new Set<string>();
 
   const add = (
     employeeId: string | undefined,
     name: string | undefined,
-    role: "DEVELOPER" | "FC" | "REVIEWER",
-    fallbackName: string
+    role: ParticipantRole,
+    fallbackName: string,
+    phoneNumber?: string,
+    telegramId?: string
   ) => {
-    const normalizedId = employeeId?.trim();
-    if (!normalizedId) {
+    const normalizedId = employeeId?.trim() || (phoneNumber ? `PHONE:${phoneNumber}` : undefined);
+    if (!normalizedId && !telegramId) {
       return;
     }
-    const key = normalizedId.toUpperCase();
-    if (seen.has(key)) {
+
+    const idKey = normalizedId?.toUpperCase();
+    if (idKey && seenEmployeeIds.has(idKey)) {
       return;
     }
-    seen.add(key);
+    if (telegramId && seenTelegramIds.has(telegramId)) {
+      return;
+    }
+
+    if (idKey) seenEmployeeIds.add(idKey);
+    if (telegramId) seenTelegramIds.add(telegramId);
+
     list.push({
-      employeeId: normalizedId,
+      employeeId: normalizedId || `TG:${telegramId}`,
       name: name?.trim() || fallbackName,
       role,
+      phoneNumber,
+      telegramId,
     });
   };
 
@@ -55,22 +77,73 @@ function collectParticipants(payload: OpenDiscussionRequest): ParticipantInput[]
     payload.developer.employeeId,
     payload.developer.name,
     "DEVELOPER",
-    "Assigned Developer"
+    "Assigned Developer",
+    payload.developer.phoneNumber,
+    payload.developer.telegramId
   );
   add(
     payload.functionalConsultant?.employeeId,
     payload.functionalConsultant?.name,
     "FC",
-    "Functional Consultant"
+    "Functional Consultant",
+    payload.functionalConsultant?.phoneNumber,
+    payload.functionalConsultant?.telegramId
   );
   add(
     payload.reviewer?.employeeId,
     payload.reviewer?.name,
     "REVIEWER",
-    "Reviewer"
+    "Reviewer",
+    payload.reviewer?.phoneNumber,
+    payload.reviewer?.telegramId
+  );
+  add(
+    payload.requestedBy?.employeeId,
+    payload.requestedBy?.name,
+    "REQUESTER",
+    "Requester",
+    payload.requestedBy?.phoneNumber,
+    payload.requestedBy?.telegramId
   );
 
   return list;
+}
+
+function resolveParticipantEmployee(
+  participant: ParticipantInput
+): EmployeeConfig | undefined {
+  const validPayloadTgId = isValidPersonalTelegramId(participant.telegramId);
+  const phoneMatch = findEmployeeByPhone(participant.phoneNumber);
+  const idMatch = findEmployeeById(participant.employeeId);
+
+  const resolvedTelegramId =
+    validPayloadTgId ?? phoneMatch?.telegramId ?? idMatch?.telegramId;
+
+  if (!resolvedTelegramId) {
+    return undefined;
+  }
+
+  const resolvedName =
+    participant.name || phoneMatch?.name || idMatch?.name || participant.employeeId;
+
+  upsertDiscoveredEmployee({
+    employeeId: participant.employeeId,
+    name: resolvedName,
+    role: participant.role,
+    phoneNumber: participant.phoneNumber ?? phoneMatch?.phoneNumber,
+    telegramId: resolvedTelegramId,
+  });
+
+  return {
+    employeeId: participant.employeeId,
+    name: resolvedName,
+    role: participant.role,
+    telegramId: resolvedTelegramId,
+    phoneNumber: participant.phoneNumber ?? phoneMatch?.phoneNumber,
+    source: validPayloadTgId
+      ? "directory"
+      : phoneMatch?.source ?? idMatch?.source ?? "env",
+  };
 }
 
 function buildBotStartInstruction(
@@ -104,7 +177,7 @@ async function sendInviteDm(
   const lines = [
     `📩 <b>ESM Group Invitation</b>`,
     "",
-    `Hello ${escapeHtml(params.employeeName)}, you have been invited to join the developer discussion group${
+    `Hello ${escapeHtml(params.employeeName)}, you have been invited to join the ESM discussion group${
       params.caseNumber ? ` for case <b>${escapeHtml(params.caseNumber)}</b>` : ""
     }.`,
     "",
@@ -123,7 +196,7 @@ async function inviteSingleEmployee(
   params: {
     employee: EmployeeConfig;
     displayName: string;
-    role: "DEVELOPER" | "FC" | "REVIEWER";
+    role: ParticipantRole;
     groupId: string;
     caseNumber: string;
     botUsername?: string;
@@ -140,7 +213,7 @@ async function inviteSingleEmployee(
       telegramIdMapped: false,
       membershipStatus: "NOT_INVITED",
       action: "UNMAPPED_TELEGRAM_ID",
-      instruction: `No Telegram ID is configured for employee ${employee.employeeId}.`,
+      instruction: `No Telegram ID is configured for ${displayName} (${employee.employeeId}).`,
     };
   }
 
@@ -315,11 +388,12 @@ export async function ensureDiscussionParticipants(
 ): Promise<ParticipantSyncResult[]> {
   const participants = collectParticipants(params.payload);
   const results: ParticipantSyncResult[] = [];
+  const seenTelegramIds = new Set<string>();
 
   for (const participant of participants) {
-    const mappedEmployee = findEmployeeById(participant.employeeId);
+    const mappedEmployee = resolveParticipantEmployee(participant);
     if (!mappedEmployee || !mappedEmployee.telegramId) {
-      logger.warn("No Telegram ID configured for case participant", {
+      logger.warn("No Telegram ID mapped for case participant", {
         employeeId: participant.employeeId,
         role: participant.role,
       });
@@ -331,10 +405,15 @@ export async function ensureDiscussionParticipants(
         telegramIdMapped: false,
         membershipStatus: "NOT_INVITED",
         action: "UNMAPPED_TELEGRAM_ID",
-        instruction: `No Telegram ID is configured for employee ${participant.employeeId}.`,
+        instruction: `No Telegram ID is mapped for ${participant.name} (${participant.employeeId}).`,
       });
       continue;
     }
+
+    if (seenTelegramIds.has(mappedEmployee.telegramId)) {
+      continue;
+    }
+    seenTelegramIds.add(mappedEmployee.telegramId);
 
     try {
       const syncResult = await inviteSingleEmployee(bot, {
