@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { getDatabase } from "../storage/database.js";
 import { logger } from "../utils/logger.js";
+
+const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
+const PROJECT_ROOT_DIR = path.resolve(MODULE_DIR, "..", "..");
 
 export type EmployeeRole =
   | "DEVELOPER"
@@ -81,8 +85,18 @@ function resolveMapperFilePath(): string | null {
     process.env.TG_MAPPER_PATH?.trim(),
     path.resolve(process.cwd(), "data", "esm_tg_mapper.json"),
     path.resolve(process.cwd(), "esm_tg_mapper.json"),
+    path.resolve(PROJECT_ROOT_DIR, "data", "esm_tg_mapper.json"),
+    path.resolve(PROJECT_ROOT_DIR, "esm_tg_mapper.json"),
     path.resolve(
       process.cwd(),
+      "..",
+      "esm-tracker",
+      "src",
+      "shared",
+      "esm_tg_mapper.json"
+    ),
+    path.resolve(
+      PROJECT_ROOT_DIR,
       "..",
       "esm-tracker",
       "src",
@@ -122,7 +136,7 @@ export function loadTgMapperEntries(): ParsedMapperEntry[] {
       return cachedMapperEntries;
     }
 
-    const rawText = fs.readFileSync(filePath, "utf8");
+    const rawText = fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
     const parsed = JSON.parse(rawText) as unknown;
     if (!Array.isArray(parsed)) {
       logger.warn("esm_tg_mapper.json must contain a JSON array", { filePath });
@@ -135,17 +149,19 @@ export function loadTgMapperEntries(): ParsedMapperEntry[] {
         item.phoneNumber as string | number | undefined
       );
       const telegramId = isValidPersonalTelegramId(item.telegramId);
-      if (!normalizedPhone || !telegramId) {
+      if (!telegramId) {
         continue;
       }
 
       entries.push({
-        normalizedPhone,
-        rawPhone: String(item.phoneNumber).trim(),
+        normalizedPhone: normalizedPhone ?? "",
+        rawPhone: item.phoneNumber != null ? String(item.phoneNumber).trim() : "",
         name:
           typeof item.name === "string" && item.name.trim()
             ? item.name.trim()
-            : `Employee (${normalizedPhone})`,
+            : normalizedPhone
+              ? `Employee (${normalizedPhone})`
+              : `Employee (${telegramId})`,
         telegramId,
         department:
           typeof item.department === "string" ? item.department.trim() : null,
@@ -165,6 +181,17 @@ export function loadTgMapperEntries(): ParsedMapperEntry[] {
     logger.warn("Failed loading esm_tg_mapper.json", { filePath, error });
     return [];
   }
+}
+
+export function getMapperDiagnostics(): {
+  mapperLoaded: boolean;
+  mapperEntryCount: number;
+} {
+  const entries = loadTgMapperEntries();
+  return {
+    mapperLoaded: cachedMapperFilePath !== null,
+    mapperEntryCount: entries.length,
+  };
 }
 
 export function getConfiguredEmployees(): EmployeeConfig[] {
@@ -409,11 +436,13 @@ export function findEmployeeByTelegramId(
   );
   if (mapperMatch) {
     return {
-      employeeId: `PHONE:${mapperMatch.normalizedPhone}`,
+      employeeId: mapperMatch.normalizedPhone
+        ? `PHONE:${mapperMatch.normalizedPhone}`
+        : `TG:${mapperMatch.telegramId}`,
       name: mapperMatch.name,
       role: "EMPLOYEE",
       telegramId: mapperMatch.telegramId,
-      phoneNumber: mapperMatch.normalizedPhone,
+      phoneNumber: mapperMatch.normalizedPhone || undefined,
       department: mapperMatch.department,
       source: "mapper",
     };

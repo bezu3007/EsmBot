@@ -2,6 +2,7 @@ import type { Server } from "node:http";
 import { createHttpServer } from "./api/server.js";
 import { createTelegramBot } from "./bot/bot.js";
 import { loadEnv } from "./config/env.js";
+import { getMapperDiagnostics } from "./config/employees.js";
 import { verifyConfiguredDeveloperGroups } from "./services/telegram.service.js";
 import { closeDatabase, initDatabase } from "./storage/database.js";
 import { reconcilePendingRecoveries } from "./storage/discussion.store.js";
@@ -12,6 +13,13 @@ async function main(): Promise<void> {
 
   initDatabase(env.DATABASE_PATH);
   reconcilePendingRecoveries();
+
+  const mapperStatus = getMapperDiagnostics();
+  if (!mapperStatus.mapperLoaded) {
+    logger.warn(
+      "esm_tg_mapper.json was not found; only .env employees and API-synced users will be recognized. Copy esm_tg_mapper.json into data/ or set TG_MAPPER_PATH."
+    );
+  }
 
   if (!env.API_KEY) {
     logger.warn(

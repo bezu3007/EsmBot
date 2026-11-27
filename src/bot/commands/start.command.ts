@@ -53,7 +53,9 @@ export async function handleStartCommand(
     await ctx.reply(message, { parse_mode: "HTML" });
 
     if (bot) {
-      await fulfillPendingInvitationsForEmployee(bot, matchedEmployee);
+      await fulfillPendingInvitationsForEmployee(bot, matchedEmployee, {
+        includeActiveInvites: true,
+      });
     }
     return;
   }

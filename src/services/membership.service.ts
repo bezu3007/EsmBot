@@ -3,7 +3,9 @@ import { isManagedDiscussionGroup } from "../config/developer-groups.js";
 import { findEmployeeByTelegramId } from "../config/employees.js";
 import {
   findActiveInvitation,
+  findActiveInvitationByTelegramId,
   findInvitationByLink,
+  revokePendingInvitationsForUser,
   updateInvitationStatus,
   upsertMembership,
 } from "../storage/membership.store.js";
@@ -64,15 +66,21 @@ export async function processJoinRequest(
     return;
   }
 
-  const activeInvite = findActiveInvitation(employee.employeeId, groupId);
+  const activeInvite =
+    findActiveInvitation(employee.employeeId, groupId) ??
+    findActiveInvitationByTelegramId(telegramIdStr, groupId);
   const linkRecord = params.inviteLink
     ? findInvitationByLink(params.inviteLink)
     : undefined;
 
+  const linkBelongsToSameUser = linkRecord
+    ? linkRecord.telegramId === telegramIdStr ||
+      linkRecord.employeeId === employee.employeeId
+    : true;
+
   const linkBelongsToAnotherEmployee =
     Boolean(linkRecord) &&
-    (linkRecord!.employeeId !== employee.employeeId ||
-      linkRecord!.groupId !== groupId);
+    (!linkBelongsToSameUser || linkRecord!.groupId !== groupId);
 
   const isAuthorized = !linkBelongsToAnotherEmployee;
 
@@ -95,7 +103,7 @@ export async function processJoinRequest(
         `<b>Employee:</b> ${escapeHtml(employee.name)} (<code>${escapeHtml(employee.employeeId)}</code>)`,
         `<b>Role:</b> ${escapeHtml(employee.role)}`,
         `<b>Telegram ID:</b> <code>${escapeHtml(telegramIdStr)}</code>`,
-        "<b>Reason:</b> Employee does not have a valid pending invitation for this developer group.",
+        "<b>Reason:</b> This invite link belongs to a different employee. Each employee must tap their own DM invitation link.",
       ].join("\n")
     );
     return;
@@ -215,6 +223,10 @@ export function processChatMemberUpdate(params: {
 
   if (!mappedStatus) {
     return;
+  }
+
+  if (mappedStatus === "LEFT" || mappedStatus === "REVOKED") {
+    revokePendingInvitationsForUser(telegramIdStr, groupId);
   }
 
   upsertMembership({

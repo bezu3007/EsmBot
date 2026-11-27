@@ -241,11 +241,24 @@ export async function checkGroupMembership(
       telegramStatus: member.status,
     };
   } catch (error) {
-    const message = error instanceof Error ? error.message.toLowerCase() : "";
+    const rawParts = [
+      error instanceof Error ? error.message : "",
+      typeof (error as { description?: unknown })?.description === "string"
+        ? String((error as { description: string }).description)
+        : "",
+    ];
+    const message = rawParts.join(" ").toLowerCase();
+
     if (
       message.includes("user not found") ||
       message.includes("participant_id_invalid") ||
-      message.includes("member not found")
+      message.includes("member not found") ||
+      message.includes("peer_id_invalid") ||
+      message.includes("user_id_invalid") ||
+      message.includes("invalid user_id") ||
+      message.includes("user_not_participant") ||
+      message.includes("user_deleted") ||
+      message.includes("input_user_deactivated")
     ) {
       return {
         isMember: false,
@@ -356,10 +369,20 @@ export function buildTelegramTopicUrl(
   return undefined;
 }
 
-export function buildTelegramBotUrl(botUsername?: string): string | undefined {
-  const clean = botUsername?.trim().replace(/^@+/, "");
+export function buildTelegramBotUrl(
+  botUsername?: string,
+  startParam?: string
+): string | undefined {
+  const candidate = botUsername?.trim() || process.env.BOT_USERNAME?.trim();
+  const clean = candidate?.replace(/^@+/, "");
   if (!clean || !/^[A-Za-z0-9_]{3,64}$/.test(clean)) {
     return undefined;
   }
+
+  const normalizedStart = startParam?.trim();
+  if (normalizedStart && /^[A-Za-z0-9_-]{1,64}$/.test(normalizedStart)) {
+    return `https://t.me/${clean}?start=${normalizedStart}`;
+  }
+
   return `https://t.me/${clean}`;
 }

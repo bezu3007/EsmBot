@@ -10,7 +10,10 @@ import { getBotUser } from "../storage/bot-user.store.js";
 import {
   createInvitationRecord,
   findActiveInvitation,
+  findActiveInvitationByTelegramId,
+  findActiveInvitationsByTelegramId,
   findPendingStartInvitationsByEmployee,
+  revokePendingInvitationsForUser,
   updateInvitationStatus,
   upsertMembership,
 } from "../storage/membership.store.js";
@@ -37,7 +40,7 @@ interface ParticipantInput {
 
 function collectParticipants(payload: OpenDiscussionRequest): ParticipantInput[] {
   const list: ParticipantInput[] = [];
-  const seenEmployeeIds = new Set<string>();
+  const byEmployeeId = new Map<string, ParticipantInput>();
   const seenTelegramIds = new Set<string>();
 
   const add = (
@@ -48,29 +51,49 @@ function collectParticipants(payload: OpenDiscussionRequest): ParticipantInput[]
     phoneNumber?: string,
     telegramId?: string
   ) => {
-    const normalizedId = employeeId?.trim() || (phoneNumber ? `PHONE:${phoneNumber}` : undefined);
+    const normalizedId =
+      employeeId?.trim() || (phoneNumber ? `PHONE:${phoneNumber}` : undefined);
     if (!normalizedId && !telegramId) {
       return;
     }
 
     const idKey = normalizedId?.toUpperCase();
-    if (idKey && seenEmployeeIds.has(idKey)) {
+    const existingById = idKey ? byEmployeeId.get(idKey) : undefined;
+    if (existingById) {
+      if (phoneNumber && !existingById.phoneNumber) {
+        existingById.phoneNumber = phoneNumber;
+      }
+      if (telegramId && !existingById.telegramId) {
+        existingById.telegramId = telegramId;
+        seenTelegramIds.add(telegramId);
+      }
+      if (role === "REQUESTER") {
+        // Logged-in requester carries the freshest session phone/telegramId
+        if (phoneNumber) existingById.phoneNumber = phoneNumber;
+        if (telegramId) {
+          existingById.telegramId = telegramId;
+          seenTelegramIds.add(telegramId);
+        }
+      }
       return;
     }
+
     if (telegramId && seenTelegramIds.has(telegramId)) {
       return;
     }
 
-    if (idKey) seenEmployeeIds.add(idKey);
-    if (telegramId) seenTelegramIds.add(telegramId);
-
-    list.push({
+    const entry: ParticipantInput = {
       employeeId: normalizedId || `TG:${telegramId}`,
       name: name?.trim() || fallbackName,
       role,
       phoneNumber,
       telegramId,
-    });
+    };
+
+    if (idKey) byEmployeeId.set(idKey, entry);
+    if (telegramId) seenTelegramIds.add(telegramId);
+
+    list.push(entry);
   };
 
   add(
@@ -156,12 +179,21 @@ function buildBotStartInstruction(
 }
 
 function isBotCannotInitiateError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message.toLowerCase() : "";
+  const rawParts = [
+    error instanceof Error ? error.message : "",
+    typeof (error as { description?: unknown })?.description === "string"
+      ? String((error as { description: string }).description)
+      : "",
+  ];
+  const message = rawParts.join(" ").toLowerCase();
   return (
     message.includes("bot can't initiate conversation") ||
     message.includes("bot was blocked by the user") ||
     message.includes("chat not found") ||
-    message.includes("user is deactivated")
+    message.includes("user is deactivated") ||
+    message.includes("peer_id_invalid") ||
+    message.includes("user_id_invalid") ||
+    message.includes("user not found")
   );
 }
 
@@ -183,11 +215,21 @@ async function sendInviteDm(
     "",
     `<b>Invitation Link:</b> ${escapeHtml(params.inviteLink)}`,
     "",
-    "Please open the link above and tap <b>Request to Join</b>. Once submitted, this bot will verify your ESM employee identity and approve your access automatically.",
+    "Tap the button below (or the link above) and press <b>Request to Join</b>. This bot will verify your ESM identity and approve your access automatically.",
   ];
 
   await bot.api.sendMessage(Number(telegramId), lines.join("\n"), {
     parse_mode: "HTML",
+    reply_markup: {
+      inline_keyboard: [
+        [
+          {
+            text: "Request to Join Group",
+            url: params.inviteLink,
+          },
+        ],
+      ],
+    },
   });
 }
 
@@ -232,14 +274,38 @@ async function inviteSingleEmployee(
       employeeId: employee.employeeId,
       name: displayName,
       role,
+      telegramId,
       telegramIdMapped: true,
       membershipStatus: "JOINED",
       action: "ALREADY_MEMBER",
     };
   }
 
+  if (membership.telegramStatus === "kicked") {
+    revokePendingInvitationsForUser(telegramId, groupId);
+    upsertMembership({
+      employeeId: employee.employeeId,
+      telegramId,
+      groupId,
+      status: "REVOKED",
+    });
+
+    return {
+      employeeId: employee.employeeId,
+      name: displayName,
+      role,
+      telegramId,
+      telegramIdMapped: true,
+      membershipStatus: "REVOKED",
+      action: "CHECK_FAILED",
+      instruction: `${displayName} was removed/banned from this Telegram group by an administrator.`,
+    };
+  }
+
   const botUser = getBotUser(telegramId);
-  const existingInvite = findActiveInvitation(employee.employeeId, groupId);
+  const existingInvite =
+    findActiveInvitation(employee.employeeId, groupId) ??
+    findActiveInvitationByTelegramId(telegramId, groupId);
 
   if (!botUser) {
     if (!existingInvite) {
@@ -270,6 +336,7 @@ async function inviteSingleEmployee(
       employeeId: employee.employeeId,
       name: displayName,
       role,
+      telegramId,
       telegramIdMapped: true,
       membershipStatus: "NOT_INVITED",
       action: "REQUIRES_BOT_START",
@@ -321,7 +388,9 @@ async function inviteSingleEmployee(
         groupId,
       });
 
-      const active = findActiveInvitation(employee.employeeId, groupId);
+      const active =
+        findActiveInvitation(employee.employeeId, groupId) ??
+        findActiveInvitationByTelegramId(telegramId, groupId);
       if (active) {
         updateInvitationStatus(active.id, "AWAITING_BOT_START", null);
       }
@@ -337,6 +406,7 @@ async function inviteSingleEmployee(
         employeeId: employee.employeeId,
         name: displayName,
         role,
+        telegramId,
         telegramIdMapped: true,
         membershipStatus: "NOT_INVITED",
         action: "REQUIRES_BOT_START",
@@ -370,6 +440,7 @@ async function inviteSingleEmployee(
     employeeId: employee.employeeId,
     name: displayName,
     role,
+    telegramId,
     telegramIdMapped: true,
     membershipStatus: "INVITED",
     action: reused ? "INVITE_REUSED" : "INVITED",
@@ -435,6 +506,7 @@ export async function ensureDiscussionParticipants(
         employeeId: participant.employeeId,
         name: participant.name,
         role: participant.role,
+        telegramId: mappedEmployee.telegramId,
         telegramIdMapped: true,
         membershipStatus: "NOT_INVITED",
         action: "CHECK_FAILED",
@@ -449,25 +521,34 @@ export async function ensureDiscussionParticipants(
 
 export async function fulfillPendingInvitationsForEmployee(
   bot: Bot,
-  employee: EmployeeConfig
+  employee: EmployeeConfig,
+  options?: { includeActiveInvites?: boolean }
 ): Promise<number> {
   if (!employee.telegramId) {
     return 0;
   }
 
-  const pendingInvites = findPendingStartInvitationsByEmployee(
-    employee.employeeId
+  const pendingStart = findPendingStartInvitationsByEmployee(
+    employee.employeeId,
+    employee.telegramId
   );
-  if (pendingInvites.length === 0) {
+  const activeByTg = options?.includeActiveInvites
+    ? findActiveInvitationsByTelegramId(employee.telegramId)
+    : [];
+
+  const combined = [...pendingStart, ...activeByTg];
+  if (combined.length === 0) {
     return 0;
   }
 
   let sentCount = 0;
   const seenGroups = new Set<string>();
 
-  for (const invite of pendingInvites) {
+  for (const invite of combined) {
     if (seenGroups.has(invite.groupId)) {
-      updateInvitationStatus(invite.id, "REVOKED");
+      if (invite.status === "AWAITING_BOT_START") {
+        updateInvitationStatus(invite.id, "REVOKED");
+      }
       continue;
     }
     seenGroups.add(invite.groupId);
@@ -490,11 +571,25 @@ export async function fulfillPendingInvitationsForEmployee(
         continue;
       }
 
-      const inviteLink = await createJoinRequestInviteLink(
-        bot,
-        invite.groupId,
-        `ESM-${employee.employeeId}`
-      );
+      if (membership.telegramStatus === "kicked") {
+        revokePendingInvitationsForUser(employee.telegramId, invite.groupId);
+        upsertMembership({
+          employeeId: employee.employeeId,
+          telegramId: employee.telegramId,
+          groupId: invite.groupId,
+          status: "REVOKED",
+        });
+        continue;
+      }
+
+      const inviteLink =
+        invite.status === "INVITED" && invite.inviteLink
+          ? invite.inviteLink
+          : await createJoinRequestInviteLink(
+              bot,
+              invite.groupId,
+              `ESM-${employee.employeeId}`
+            );
 
       updateInvitationStatus(invite.id, "INVITED", inviteLink);
       upsertMembership({

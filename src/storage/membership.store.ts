@@ -132,6 +132,22 @@ export function findActiveInvitation(
     .get(employeeId.trim(), groupId.trim()) as InvitationRecord | undefined;
 }
 
+export function findActiveInvitationByTelegramId(
+  telegramId: string,
+  groupId: string
+): InvitationRecord | undefined {
+  const db = getDatabase();
+  return db
+    .prepare(
+      `SELECT id, employeeId, telegramId, groupId, inviteLink, status, createdAt
+       FROM invitations
+       WHERE telegramId = ? AND groupId = ? AND status IN ('INVITED', 'AWAITING_BOT_START')
+       ORDER BY id DESC
+       LIMIT 1`
+    )
+    .get(telegramId.trim(), groupId.trim()) as InvitationRecord | undefined;
+}
+
 export function findInvitationByLink(
   inviteLink: string
 ): InvitationRecord | undefined {
@@ -148,9 +164,24 @@ export function findInvitationByLink(
 }
 
 export function findPendingStartInvitationsByEmployee(
-  employeeId: string
+  employeeId: string,
+  telegramId?: string
 ): InvitationRecord[] {
   const db = getDatabase();
+  const cleanEmpId = employeeId.trim();
+  const cleanTgId = telegramId?.trim();
+
+  if (cleanTgId) {
+    return db
+      .prepare(
+        `SELECT id, employeeId, telegramId, groupId, inviteLink, status, createdAt
+         FROM invitations
+         WHERE (employeeId = ? OR telegramId = ?) AND status = 'AWAITING_BOT_START'
+         ORDER BY id ASC`
+      )
+      .all(cleanEmpId, cleanTgId) as InvitationRecord[];
+  }
+
   return db
     .prepare(
       `SELECT id, employeeId, telegramId, groupId, inviteLink, status, createdAt
@@ -158,5 +189,34 @@ export function findPendingStartInvitationsByEmployee(
        WHERE employeeId = ? AND status = 'AWAITING_BOT_START'
        ORDER BY id ASC`
     )
-    .all(employeeId.trim()) as InvitationRecord[];
+    .all(cleanEmpId) as InvitationRecord[];
+}
+
+export function findActiveInvitationsByTelegramId(
+  telegramId: string
+): InvitationRecord[] {
+  const db = getDatabase();
+  return db
+    .prepare(
+      `SELECT id, employeeId, telegramId, groupId, inviteLink, status, createdAt
+       FROM invitations
+       WHERE telegramId = ? AND status IN ('INVITED', 'AWAITING_BOT_START')
+       ORDER BY id DESC`
+    )
+    .all(telegramId.trim()) as InvitationRecord[];
+}
+
+export function revokePendingInvitationsForUser(
+  telegramId: string,
+  groupId: string
+): number {
+  const db = getDatabase();
+  const result = db
+    .prepare(
+      `UPDATE invitations
+       SET status = 'REVOKED'
+       WHERE telegramId = ? AND groupId = ? AND status IN ('INVITED', 'AWAITING_BOT_START')`
+    )
+    .run(telegramId.trim(), groupId.trim());
+  return result.changes;
 }
