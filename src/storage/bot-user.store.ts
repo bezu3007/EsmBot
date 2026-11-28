@@ -65,3 +65,15 @@ export function getBotUser(
 
   return row;
 }
+
+export function listBotUsers(limit = 100): BotUserRecord[] {
+  const db = getDatabase();
+  return db
+    .prepare(
+      `SELECT telegramId, username, firstName, lastName, startedAt, lastSeenAt
+       FROM bot_users
+       ORDER BY lastSeenAt DESC
+       LIMIT ?`
+    )
+    .all(limit) as BotUserRecord[];
+}

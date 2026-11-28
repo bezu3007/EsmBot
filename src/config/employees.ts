@@ -194,6 +194,173 @@ export function getMapperDiagnostics(): {
   };
 }
 
+export interface TgMapperItem {
+  phoneNumber: string;
+  rawPhone: string;
+  name: string;
+  telegramId: string;
+  department: string | null;
+}
+
+function getWritableMapperFilePath(): string {
+  const existing = resolveMapperFilePath();
+  if (existing) {
+    return existing;
+  }
+
+  const configured = process.env.TG_MAPPER_PATH?.trim();
+  if (configured) {
+    return path.resolve(configured);
+  }
+
+  return path.resolve(PROJECT_ROOT_DIR, "data", "esm_tg_mapper.json");
+}
+
+function readRawMapperArray(filePath: string): RawTgMapperEntry[] {
+  if (!fs.existsSync(filePath)) {
+    return [];
+  }
+  const rawText = fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
+  const parsed = JSON.parse(rawText) as unknown;
+  if (!Array.isArray(parsed)) {
+    throw new Error("esm_tg_mapper.json must contain a JSON array.");
+  }
+  return parsed as RawTgMapperEntry[];
+}
+
+function writeRawMapperArray(filePath: string, items: RawTgMapperEntry[]): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, `${JSON.stringify(items, null, 2)}\n`, "utf8");
+  cachedMapperMtimeMs = -1;
+  cachedMapperFilePath = filePath;
+}
+
+export function listTgMapperEntries(): TgMapperItem[] {
+  return loadTgMapperEntries().map((entry) => ({
+    phoneNumber: entry.normalizedPhone || entry.rawPhone,
+    rawPhone: entry.rawPhone,
+    name: entry.name,
+    telegramId: entry.telegramId,
+    department: entry.department,
+  }));
+}
+
+export function upsertTgMapperEntry(input: {
+  phoneNumber: string | number;
+  name: string;
+  telegramId: string | number;
+  department?: string | null;
+}): TgMapperItem {
+  const normalizedPhone = normalizePhoneNumber(input.phoneNumber);
+  if (!normalizedPhone) {
+    throw new Error("A valid phone number (at least 7 digits) is required.");
+  }
+
+  const validTelegramId = isValidPersonalTelegramId(input.telegramId);
+  if (!validTelegramId) {
+    throw new Error(
+      "A valid personal Telegram ID (4-20 positive digits) is required."
+    );
+  }
+
+  const cleanName = input.name.trim() || `Employee (${normalizedPhone})`;
+  const cleanDepartment =
+    typeof input.department === "string" && input.department.trim()
+      ? input.department.trim()
+      : null;
+
+  const filePath = getWritableMapperFilePath();
+  const existing = readRawMapperArray(filePath);
+
+  let updated = false;
+  const nextList = existing.map((item) => {
+    const itemPhone = normalizePhoneNumber(
+      item.phoneNumber as string | number | undefined
+    );
+    if (itemPhone === normalizedPhone) {
+      updated = true;
+      return {
+        phoneNumber: normalizedPhone,
+        name: cleanName,
+        telegramId: validTelegramId,
+        department: cleanDepartment,
+      };
+    }
+    return item;
+  });
+
+  if (!updated) {
+    nextList.push({
+      phoneNumber: normalizedPhone,
+      name: cleanName,
+      telegramId: validTelegramId,
+      department: cleanDepartment,
+    });
+  }
+
+  writeRawMapperArray(filePath, nextList);
+
+  upsertDiscoveredEmployee({
+    employeeId: `PHONE:${normalizedPhone}`,
+    name: cleanName,
+    role: "EMPLOYEE",
+    phoneNumber: normalizedPhone,
+    telegramId: validTelegramId,
+  });
+
+  logger.info("Updated employee mapping in esm_tg_mapper.json", {
+    phoneNumber: normalizedPhone,
+    telegramId: validTelegramId,
+    name: cleanName,
+    updated,
+  });
+
+  return {
+    phoneNumber: normalizedPhone,
+    rawPhone: normalizedPhone,
+    name: cleanName,
+    telegramId: validTelegramId,
+    department: cleanDepartment,
+  };
+}
+
+export function deleteTgMapperEntry(phoneNumber: string | number): boolean {
+  const normalizedPhone = normalizePhoneNumber(phoneNumber);
+  if (!normalizedPhone) {
+    throw new Error("A valid phone number is required.");
+  }
+
+  const filePath = getWritableMapperFilePath();
+  const existing = readRawMapperArray(filePath);
+  const nextList = existing.filter((item) => {
+    const itemPhone = normalizePhoneNumber(
+      item.phoneNumber as string | number | undefined
+    );
+    return itemPhone !== normalizedPhone;
+  });
+
+  const removed = nextList.length !== existing.length;
+  if (removed) {
+    writeRawMapperArray(filePath, nextList);
+  }
+
+  try {
+    const db = getDatabase();
+    db.prepare(
+      `DELETE FROM employee_directory WHERE phoneNumber = ? OR UPPER(employeeId) = UPPER(?)`
+    ).run(normalizedPhone, `PHONE:${normalizedPhone}`);
+  } catch {
+    // Database may not be initialized in isolated unit tests
+  }
+
+  logger.info("Removed employee mapping from esm_tg_mapper.json", {
+    phoneNumber: normalizedPhone,
+    removed,
+  });
+
+  return removed;
+}
+
 export function getConfiguredEmployees(): EmployeeConfig[] {
   const configured: EmployeeConfig[] = [
     {

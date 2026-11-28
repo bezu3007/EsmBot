@@ -6,6 +6,7 @@ import { logger } from "../utils/logger.js";
 import { errorMiddleware } from "./middleware/error.middleware.js";
 import { apiRateLimiter } from "./middleware/rate-limit.middleware.js";
 import { createDiscussionRouter } from "./routes/discussion.routes.js";
+import { createEmployeeRouter } from "./routes/employee.routes.js";
 import { createHealthRouter } from "./routes/health.routes.js";
 
 export interface HttpServerOptions {
@@ -62,6 +63,10 @@ export function createHttpServer(options: HttpServerOptions): express.Express {
   app.use(
     "/api/discussions",
     createDiscussionRouter(options.bot, options.botUsername)
+  );
+  app.use(
+    "/api/employees",
+    createEmployeeRouter(options.bot, options.botUsername)
   );
 
   app.use((_req, _res, next) => {

@@ -27,6 +27,10 @@ const envSchema = z.object({
   TG_MAPPER_PATH: optionalTrimmedString,
   DATABASE_PATH: optionalTrimmedString,
   CORS_ORIGIN: optionalTrimmedString,
+  DISABLE_POLLING: z
+    .string()
+    .optional()
+    .transform((val) => val?.trim().toLowerCase() === "true"),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;

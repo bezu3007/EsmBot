@@ -76,19 +76,40 @@ async function main(): Promise<void> {
   process.once("SIGINT", () => void shutdown("SIGINT"));
   process.once("SIGTERM", () => void shutdown("SIGTERM"));
 
-  await bot.start({
-    allowed_updates: [
-      "message",
-      "callback_query",
-      "chat_join_request",
-      "chat_member",
-    ],
-    onStart: (botInfo) => {
-      logger.info("ESM Telegram bot is polling for updates", {
-        username: botInfo.username,
-      });
-    },
-  });
+  if (env.DISABLE_POLLING) {
+    logger.warn(
+      "Telegram polling disabled (DISABLE_POLLING=true); HTTP API is running without getUpdates polling."
+    );
+    return;
+  }
+
+  try {
+    await bot.start({
+      allowed_updates: [
+        "message",
+        "callback_query",
+        "chat_join_request",
+        "chat_member",
+      ],
+      onStart: (botInfo) => {
+        logger.info("ESM Telegram bot is polling for updates", {
+          username: botInfo.username,
+        });
+      },
+    });
+  } catch (error) {
+    const errorCode =
+      typeof error === "object" && error !== null && "error_code" in error
+        ? (error as { error_code?: number }).error_code
+        : undefined;
+    if (errorCode === 409) {
+      logger.error(
+        "Telegram 409 Conflict: another instance is already polling with this BOT_TOKEN (e.g., your deployed server). Use a separate local BOT_TOKEN, stop the other instance, or set DISABLE_POLLING=true for HTTP-only local testing.",
+        { error }
+      );
+    }
+    throw error;
+  }
 }
 
 main().catch((error) => {
